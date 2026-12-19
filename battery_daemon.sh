@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Version of the script
-VERSION="1.0.0"
+VERSION="1.0.1"
 
 # Check for version option
 if [[ "$1" == "--version" ]]; then
@@ -22,23 +22,23 @@ if [ ! -d "$LOG_DIR" ]; then
     mkdir -p "$LOG_DIR"
 fi 
 
-if [ ! -d "$LOG_FILE" ]; then
-    echo "Creating Find the log file"
+if [ ! -e "$LOG_FILE" ]; then
+    echo "Creating the log file"
     touch "$LOG_FILE"
 fi
-    
+
+# This runs unattended under systemd, so don't try sudo here: just report and stop.
 if [ ! -w "$LOG_FILE" ]; then
-    echo "Cannot Write to the Log: $LOG_FILE. Attempting to change perms..."
-    sudo chown $USER "$LOG_FILE" || {
-        echo "Failed to change perms. Exiting"
-        exit 1
-    }
-fi 
+    echo "Cannot write to the log: $LOG_FILE (owned by another user?). Exiting."
+    exit 1
+fi
 
 # Log starting message and environment variables
-echo "Starting battery monitor script" >> "$LOG_FILE"
-echo "DISPLAY=$DISPLAY" >> "$LOG_FILE"
-echo "XAUTHORITY=$XAUTHORITY" >> "$LOG_FILE"
+{
+    echo "Starting battery monitor script"
+    echo "DISPLAY=$DISPLAY"
+    echo "XAUTHORITY=$XAUTHORITY"
+} >> "$LOG_FILE"
 
 # Check if binary exists and is executable
 if [ ! -x "$BINARY_PATH" ]; then
@@ -63,12 +63,9 @@ done
 while true; do 
     if pgrep -x "dwm" > /dev/null; then
         echo "dwm running"
-        # Start the battery monitor and redirect output to log file
+        # Replace this script with the battery monitor (output goes to the log file);
+        # systemd restarts the service if it exits with an error.
         exec "$BINARY_PATH" >> "$LOG_FILE" 2>&1
-        
-        while pgrep -x "dwm" > /dev/null; do 
-            sleep 1 
-        done
     else 
         echo "waiting for DWM to start"
         sleep 1

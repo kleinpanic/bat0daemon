@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 
+# Run from the repository directory, wherever the script was called from
+cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
+
 # Function to check if a command exists
 check_dependency() {
     if ! command -v "$1" &> /dev/null; then
@@ -37,9 +40,7 @@ done
 # Step 2: Build the application
 echo "Building the application..."
 make clean
-make
-
-if [ $? -ne 0 ]; then
+if ! make; then
     echo "Build failed. Exiting."
     exit 1
 fi
@@ -147,25 +148,7 @@ else
     exit 1
 fi
 
-# Step 8: Reload the systemd daemon, enable and restart the service (user-level)
-echo "Reloading systemd user daemon..."
-systemctl --user daemon-reload
-
-echo "Enabling battery_monitor.service..."
-systemctl --user enable battery_monitor.service
-
-echo "Restarting battery_monitor.service..."
-systemctl --user restart battery_monitor.service
-
-# Check if the service was successfully started
-if systemctl --user is-active --quiet battery_monitor.service; then
-    echo "Service started successfully!"
-else
-    echo "Failed to start the service."
-    exit 1
-fi
-
-# Step 9: Create default configuration if not exists
+# Step 8: Create default configuration if not exists (before the service starts and reads it)
 CONFIG_DIR="$HOME/.config/battery_monitor"
 CONFIG_FILE="$CONFIG_DIR/config.conf"
 DEFAULT_CONFIG="$SCRIPT_DIR/config.conf"
@@ -195,6 +178,24 @@ EOF
     fi
 else
     echo "Configuration file already exists at $CONFIG_FILE"
+fi
+
+# Step 9: Reload the systemd daemon, enable and restart the service (user-level)
+echo "Reloading systemd user daemon..."
+systemctl --user daemon-reload
+
+echo "Enabling battery_monitor.service..."
+systemctl --user enable battery_monitor.service
+
+echo "Restarting battery_monitor.service..."
+systemctl --user restart battery_monitor.service
+
+# Check if the service was successfully started
+if systemctl --user is-active --quiet battery_monitor.service; then
+    echo "Service started successfully!"
+else
+    echo "Failed to start the service."
+    exit 1
 fi
 
 echo "Installation and setup complete."

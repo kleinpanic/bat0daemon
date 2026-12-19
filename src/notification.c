@@ -34,7 +34,7 @@ typedef enum {
     INIT_UNKNOWN
 } init_system_t;
 
-init_system_t detect_init_system() {
+init_system_t detect_init_system(void) {
     struct stat sb;
 
     if (stat("/run/systemd/system", &sb) == 0) {
@@ -69,7 +69,7 @@ char *get_battery_device_path(const char *file_name) {
 }
 
 // Function to get the battery level
-int get_battery_level() {
+int get_battery_level(void) {
     char *capacity_path = get_battery_device_path("capacity");
     if (capacity_path == NULL) {
         log_message("Failed to find battery capacity file");
@@ -98,12 +98,14 @@ int get_battery_level() {
 }
 
 // Function to get the base directory of the executable
-char *get_base_directory() {
+char *get_base_directory(void) {
     static char base_dir[PATH_MAX];
-    ssize_t count = readlink("/proc/self/exe", base_dir, PATH_MAX);
+    ssize_t count = readlink("/proc/self/exe", base_dir, sizeof(base_dir) - 1);
     if (count != -1) {
-        dirname(base_dir);
+        base_dir[count] = '\0';  // readlink does not NUL-terminate
+        return dirname(base_dir);
     }
+    base_dir[0] = '\0';
     return base_dir;
 }
 
@@ -153,32 +155,38 @@ int set_brightness(int brightness) {
 
     int max_brightness = 100;
     int new_brightness = 0;
-    char buffer[10];
+    char buffer[32];
 
     // Open max brightness file
     int fd = open(max_brightness_path, O_RDONLY);
     if (fd == -1) {
         perror("Failed to open max brightness file");
         log_message("Failed to open max brightness file");
+        free(brightness_path);
+        free(max_brightness_path);
         return -1;
     }
 
-    // Read max brightness value
-    if (read(fd, buffer, sizeof(buffer)) != -1) {
-        max_brightness = atoi(buffer);
-    } else {
+    // Read max brightness value (read() does not NUL-terminate)
+    ssize_t n = read(fd, buffer, sizeof(buffer) - 1);
+    close(fd);
+    if (n <= 0) {
         perror("Failed to read max brightness");
         log_message("Failed to read max brightness");
-        close(fd);
+        free(brightness_path);
+        free(max_brightness_path);
         return -1;
     }
-    close(fd);
+    buffer[n] = '\0';
+    max_brightness = atoi(buffer);
 
     // Calculate the new brightness
     new_brightness = max_brightness * brightness / 100;
 
     // Write the new brightness value to the brightness file
     fd = open(brightness_path, O_WRONLY);
+    free(brightness_path);
+    free(max_brightness_path);
     if (fd == -1) {
         perror("Failed to open brightness file");
         log_message("Failed to open brightness file");
@@ -193,14 +201,12 @@ int set_brightness(int brightness) {
         return -1;
     }
 
-    free(brightness_path);
-    free(max_brightness_path);
     close(fd);
     return 0;
 }
 
 // Function to activate battery saving mode
-int activate_battery_saving_mode() {
+int activate_battery_saving_mode(void) {
     log_message("Activating battery saving mode");
 
     // Get the current PID of the running program
@@ -233,7 +239,7 @@ int activate_battery_saving_mode() {
 }
 
 // Function to enter sleep mode
-int enter_sleep_mode() {
+int enter_sleep_mode(void) {
     log_message("Entering sleep mode");
 
     init_system_t init_sys = detect_init_system();
@@ -263,7 +269,7 @@ void apply_css(GtkWidget *widget, const char *css) {
 // Function to check the battery status and close the dialog if charging
 gboolean check_battery_status(gpointer user_data) {
     GtkWidget *dialog = GTK_WIDGET(user_data);
-    if (is_charging()) {
+    if (is_charging() == 1) {
         log_message("Battery started charging, closing notification");
         gtk_widget_destroy(dialog);
         gtk_main_quit();
@@ -274,16 +280,19 @@ gboolean check_battery_status(gpointer user_data) {
 
 // Signal handler for SIGINT
 void handle_sigint(int sig) {
+    (void)sig;
     log_message("SIGINT caught, ignoring Ctrl-C");
 }
 
 // Function to set up signal handling
-void setup_signal_handling() {
+void setup_signal_handling(void) {
     signal(SIGINT, handle_sigint);
 }
 
 // Function to ignore Enter key and other keyboard inputs
 gboolean on_key_press(GtkWidget *widget, GdkEventKey *event, gpointer user_data) {
+    (void)widget;
+    (void)user_data;
     if (event->keyval == GDK_KEY_Return || event->keyval == GDK_KEY_Escape) {
         return TRUE;  // Prevent default behavior for Enter and Escape keys
     }
@@ -292,6 +301,7 @@ gboolean on_key_press(GtkWidget *widget, GdkEventKey *event, gpointer user_data)
 
 // Function to handle dialog response
 void on_dialog_response(GtkDialog *dialog, gint response_id, gpointer user_data) {
+    (void)user_data;
     switch (response_id) {
         case GTK_RESPONSE_OK:
             log_message("User clicked OK");
@@ -353,7 +363,7 @@ void show_notification(const char *message, const char *title) {
 }
 
 // Function to check if the battery is charging
-int is_charging() {
+int is_charging(void) {
     char *status_path = get_battery_device_path("status");
     if (status_path == NULL) {
         log_message("Failed to find battery status file");

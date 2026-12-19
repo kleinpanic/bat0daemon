@@ -93,7 +93,7 @@ void build_critical_processes_list(char *critical_list[], int *count) {
 }
 
 // Function to dynamically get the user's home directory and build the config file path
-char *get_config_file_path() {
+char *get_config_file_path(void) {
     const char *home_dir = getenv("HOME");
     if (home_dir == NULL) {
         output_message("Failed to get HOME environment variable");
@@ -135,10 +135,17 @@ int get_ignore_processes(char *ignore_list[], int max_ignores, const char *confi
 
     char buffer[BUFFER_SIZE];
 
+    size_t key_len = strlen(config_key);
+
     while (fgets(buffer, sizeof(buffer), config_file) != NULL) {
-        if (strstr(buffer, config_key) != NULL) {
-            char *token = strtok(buffer, "=");
-            token = strtok(NULL, "=");  // Get the processes list after '='
+        char *line = trim_whitespace(buffer);
+
+        // Only match "<config_key>=..." lines (not comments or other keys containing it)
+        if (line[0] != '#' && strncmp(line, config_key, key_len) == 0 &&
+            (line[key_len] == '=' || isspace((unsigned char)line[key_len]))) {
+            char *token = strchr(line, '=');
+            if (token != NULL)
+                token++;  // Get the processes list after '='
 
             if (token != NULL) {
                 token = strtok(token, ",");
@@ -269,7 +276,7 @@ int run_battery_saving_mode(pid_t current_pid) {
     return 0;
 }
 
-int resume_high_cpu_processes() {
+int resume_high_cpu_processes(void) {
     for (int i = 0; i < suspended_high_cpu_count; i++) {
         pid_t pid = suspended_high_cpu_pids[i];
 
@@ -287,7 +294,7 @@ int resume_high_cpu_processes() {
     return 0;
 }
 
-int suspend_user_daemons() {
+int suspend_user_daemons(void) {
     DIR *proc_dir = opendir("/proc");
     if (proc_dir == NULL) {
         perror("Failed to open /proc directory");
@@ -327,9 +334,11 @@ int suspend_user_daemons() {
         unsigned int tty_nr;
         uid_t proc_uid = -1;
 
-        // Read necessary fields from /proc/[pid]/stat
-        fscanf(status_fp, "%*d (%255[^)]) %c %d %d %d %u", comm, &state, &ppid, &pgrp, &session, &tty_nr);
+        // Read necessary fields from /proc/[pid]/stat; skip the process if parsing fails
+        int fields = fscanf(status_fp, "%*d (%255[^)]) %c %d %d %d %u", comm, &state, &ppid, &pgrp, &session, &tty_nr);
         fclose(status_fp);
+        if (fields != 6)
+            continue;
 
         // Get UID of the process owner
         char proc_status_file[256];
@@ -385,7 +394,7 @@ int suspend_user_daemons() {
     return 0;
 }
 
-int resume_user_daemons() {
+int resume_user_daemons(void) {
     for (int i = 0; i < suspended_count; i++) {
         pid_t pid = suspended_pids[i];
 

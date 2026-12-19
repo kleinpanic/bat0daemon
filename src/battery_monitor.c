@@ -34,7 +34,7 @@ static char *trim_whitespace(char *str) {
     return str;
 }
 
-void load_thresholds_from_config() {
+void load_thresholds_from_config(void) {
     char *home_dir = getenv("HOME");
     if (home_dir == NULL) {
         log_message("Failed to get HOME environment variable");
@@ -42,7 +42,7 @@ void load_thresholds_from_config() {
     }
 
     char config_file_path[PATH_MAX];
-    snprintf(config_file_path, sizeof(config_file_path), "%s/.config/battery_monitor/config.config", home_dir);
+    snprintf(config_file_path, sizeof(config_file_path), "%s/.config/battery_monitor/config.conf", home_dir);
 
     FILE *config_file = fopen(config_file_path, "r");
     if (config_file == NULL) {
@@ -63,13 +63,22 @@ void load_thresholds_from_config() {
         char key[64];
         char value[64];
 
-        if (sscanf(line, "%63[^=]=%63s", key, value) == 2) {
-            if (strcmp(key, "threshold_low") == 0) {
-                THRESHOLD_LOW = atoi(value);
-            } else if (strcmp(key, "threshold_critical") == 0) {
-                THRESHOLD_CRITICAL = atoi(value);
-            } else if (strcmp(key, "threshold_high") == 0) {
-                THRESHOLD_HIGH = atoi(value);
+        if (sscanf(line, " %63[^=]= %63s", key, value) == 2) {
+            char *k = trim_whitespace(key);
+            char *endp;
+            long v = strtol(value, &endp, 10);
+
+            // Ignore values that are not a whole number in 0..100
+            if (endp == value || *endp != '\0' || v < 0 || v > 100) {
+                continue;
+            }
+
+            if (strcmp(k, "threshold_low") == 0) {
+                THRESHOLD_LOW = (int)v;
+            } else if (strcmp(k, "threshold_critical") == 0) {
+                THRESHOLD_CRITICAL = (int)v;
+            } else if (strcmp(k, "threshold_high") == 0) {
+                THRESHOLD_HIGH = (int)v;
             }
         }
     }
@@ -98,7 +107,8 @@ int main(int argc, char *argv[]) {
     load_thresholds_from_config();
 
     while (1) {
-        if (is_charging()) {
+        // is_charging() returns -1 when the status can't be read; only 1 means charging
+        if (is_charging() == 1) {
             // Reset notifications if the battery is charging
             log_message("Battery is charging, notifications reset");
             notified_low = 0;
@@ -144,12 +154,16 @@ int main(int argc, char *argv[]) {
 
         // Check if the battery level is below the critical threshold
         if (battery_level <= THRESHOLD_CRITICAL && !notified_critical) {
+            char text[128];
             log_message("Battery critically low, showing notification");
-            show_notification("Battery is critically low, below 5%", "Critical Battery Warning");
+            snprintf(text, sizeof(text), "Battery is critically low, at or below %d%%", THRESHOLD_CRITICAL);
+            show_notification(text, "Critical Battery Warning");
             notified_critical = 1;
         } else if (battery_level <= THRESHOLD_LOW && !notified_low) {
+            char text[128];
             log_message("Battery low, showing notification");
-            show_notification("Battery is low, below 15%", "Low Battery Warning");
+            snprintf(text, sizeof(text), "Battery is low, at or below %d%%", THRESHOLD_LOW);
+            show_notification(text, "Low Battery Warning");
             notified_low = 1;
         }
 

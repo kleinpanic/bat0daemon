@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends build-essential pkg-config libgtk-3-dev shellcheck
+
+      - name: Build (warnings as errors)
+        run: make CFLAGS="-O2 -D_FORTIFY_SOURCE=2 -Wall -Wextra -Wformat=2 -Wstrict-prototypes -Werror"
+
+      - name: Smoke test
+        run: ./battery_monitor --version
+
+      - name: Shell syntax
+        run: bash -n battery_daemon.sh install.sh
+
+      - name: ShellCheck
+        run: shellcheck battery_daemon.sh install.sh
+
+      - name: Verify systemd unit
+        run: |
+          # ExecStart must exist for verify to pass, so put the wrapper where the unit expects it
+          sudo install -m 755 battery_daemon.sh /usr/local/bin/battery_daemon.sh
+          systemd-analyze verify ./battery_monitor.service

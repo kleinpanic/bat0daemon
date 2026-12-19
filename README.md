@@ -1,6 +1,8 @@
 # Battery Monitor Daemon
 
-A battery monitor daemon built in C using the GTK framework. The application monitors your system's battery level and provides notifications when the battery is low or critically low. It also implements battery-saving features like reducing screen brightness and managing background processes to help preserve battery life.
+A laptop battery monitor for X11 (dwm) on Linux, written in C with GTK 3: it watches the battery through sysfs and pops up a dialog when the charge gets low or critical.
+
+[![CI](https://github.com/kleinpanic/bat0daemon/actions/workflows/ci.yml/badge.svg)](https://github.com/kleinpanic/bat0daemon/actions/workflows/ci.yml)
 
 ---
 
@@ -13,27 +15,28 @@ A battery monitor daemon built in C using the GTK framework. The application mon
 - [Configuration](#configuration)
   - [Adjusting Battery Thresholds](#adjusting-battery-thresholds)
   - [Configuring Process Management](#configuring-process-management)
+- [Logging](#logging)
+- [Known Limitations](#known-limitations)
 - [Uninstallation](#uninstallation)
 - [Contributing](#contributing)
+- [License](#license)
 
 ## Features
 
----
+- **Battery readings from sysfs**: reads `capacity` and `status` from the first `/sys/class/power_supply/BAT*` device.
 
-- **Configurable Battery Thresholds**: Receive notifications when the battery level falls below user-defined thresholds for low and critical levels. Adjust these thresholds easily via a configuration file.
+- **Configurable thresholds**: shows a GTK dialog once when the level drops to `threshold_low` and again at `threshold_critical`. The flags reset when the level climbs back above a threshold or the battery starts charging, and an open dialog closes itself as soon as charging starts.
 
-- **Dynamic Monitoring Interval**: The application adjusts its battery level check interval based on the current battery percentage to optimize performance and responsiveness.
+- **Dialog actions**:
+  - **OK** dismisses the dialog.
+  - **Battery Saving Mode** sets the screen backlight (`/sys/class/backlight/*`) to 50% and runs the process-suspension step (see [Configuring Process Management](#configuring-process-management)).
+  - **Sleep** (critical dialog only) suspends the machine with `systemctl suspend`, `pm-suspend` or `loginctl suspend`, depending on the detected init system.
 
-- **Battery Saving Mode**:
-  - Reduces screen brightness to 50% when the battery is low.
-  - Suspends high CPU-consuming processes and user daemons to conserve battery life.
-  - Allows users to specify which processes to ignore during suspension.
+- **Dynamic check interval**: every 5 minutes while charging or above `threshold_high`, every 30 seconds at or below `threshold_critical`, and every minute otherwise.
 
-- **Logging**: Activity is logged to `/tmp/battery_monitor.log` for debugging and monitoring purposes.
+- **Systemd user service**: `battery_monitor.service` runs `battery_daemon.sh`, which waits for the X server and for `dwm` to be running, then starts `battery_monitor`.
 
-- **Systemd Service**: Runs as a user-level systemd service, starting automatically upon login.
-
-- **Version Checking**: Supports version checking for both the application and the accompanying scripts.
+- **Version flags**: `battery_monitor --version` and `battery_daemon.sh --version` (both 1.0.1). `install.sh` only replaces an installed copy when the new version is higher.
 
 ---
 
@@ -41,18 +44,15 @@ A battery monitor daemon built in C using the GTK framework. The application mon
 
 ### Dependencies
 
-Ensure you have the following dependencies installed on your system:
-
-- **gcc**: GNU Compiler Collection for compiling the C code.
-- **make**: Utility for directing compilation.
-- **pkg-config**: Helper tool used during compilation.
-- **GTK+ 3 Development Libraries**: Library for creating graphical user interfaces.
+- **gcc**, **make**, **pkg-config**
+- **GTK 3 development libraries**
+- At runtime: an X11 session running **dwm**, plus `xset` and `pgrep` (used by `battery_daemon.sh`)
 
 **On Debian/Ubuntu:**
 
 ```bash
 sudo apt-get update
-sudo apt-get install build-essential pkg-config libgtk-3-dev
+sudo apt-get install build-essential pkg-config libgtk-3-dev x11-xserver-utils procps
 ```
 
 **On Fedora:**
@@ -76,7 +76,7 @@ sudo pacman -S base-devel pkgconf gtk3
    cd bat0daemon
    ```
 
-2. **Run the Installation Script**
+2. **Run the Installation Script** (Debian/Ubuntu; it uses `apt-get` and `dpkg`)
 
    ```bash
    ./install.sh
@@ -84,24 +84,32 @@ sudo pacman -S base-devel pkgconf gtk3
 
    The `install.sh` script will:
 
-   - Check for and install any missing dependencies.
-   - Build the application using `make`.
-   - Install the `battery_monitor` binary to `/usr/local/bin`.
-   - Install the `battery_daemon.sh` script to `/usr/local/bin`.
-   - Set up a user-level systemd service to run the application automatically on login.
-   - Create a default configuration file at `~/.config/battery_monitor/config.conf` if it does not exist.
+   - Install `gcc`, `make`, `pkg-config` and `libgtk-3-dev` with `apt-get` if they are missing.
+   - Build the application with `make`.
+   - Install `battery_monitor` and `battery_daemon.sh` to `/usr/local/bin` (with `sudo`) if they are newer than what is installed.
+   - Create `~/.config/battery_monitor/config.conf` from the repo's `config.conf` if it does not exist.
+   - Copy `battery_monitor.service` to `~/.config/systemd/user/`, then enable and restart it.
 
-**Note**: The `install.sh` script may prompt for your password to use `sudo` for installation.
+To build without installing:
+
+```bash
+make            # produces ./battery_monitor
+make clean
+```
+
+`sudo make install` copies only the binary to `/usr/local/bin`.
 
 ---
 
 ## Configuration
 
-The application uses a configuration file located at `~/.config/battery_monitor/config.conf`. If the file does not exist, the `install.sh` script will create one with default values.
+The application reads `~/.config/battery_monitor/config.conf` when it starts. Restart the service after editing it:
+
+```bash
+systemctl --user restart battery_monitor.service
+```
 
 ### Adjusting Battery Thresholds
-
-Edit the configuration file to adjust battery thresholds:
 
 ```ini
 # ~/.config/battery_monitor/config.conf
@@ -111,34 +119,50 @@ threshold_critical=5
 threshold_high=80
 ```
 
-- **threshold_low**: Battery percentage at which the application will send a low battery notification.
-- **threshold_critical**: Battery percentage at which the application will send a critical battery notification.
-- **threshold_high**: Battery percentage above which the application checks the battery level less frequently.
+- **threshold_low**: percentage at or below which the low-battery dialog appears.
+- **threshold_critical**: percentage at or below which the critical dialog (with **Sleep**) appears.
+- **threshold_high**: percentage above which the battery is checked only every 5 minutes.
+
+Values must be whole numbers from 0 to 100; anything else is ignored. Without a config file the built-in defaults are `15`, `5` and `70`.
 
 ### Configuring Process Management
 
-Specify processes to ignore when the application suspends high CPU-consuming processes or user daemons:
+Battery Saving Mode looks for processes to pause with `SIGSTOP` (and resumes them with `SIGCONT` once the battery is charging or back above `threshold_low`):
 
-```ini
-ignore_processes_for_kill=process1, process2, process3
-ignore_processes_for_sleep=process4, process5, process6
-```
+- non-root processes using at least 1% CPU, and
+- your own processes with no controlling terminal (user daemons).
 
-- **ignore_processes_for_kill**: List of processes to ignore when suspending high CPU-consuming processes.
-- **ignore_processes_for_sleep**: List of processes to ignore when suspending user daemons.
-
-**Example**:
+A built-in list of desktop essentials (`systemd`, `Xorg`, `dwm`, `pipewire`, `bash`, `st`, and others in `src/process_monitor.c`) is always skipped. Add more names per step:
 
 ```ini
 ignore_processes_for_kill=firefox, code
 ignore_processes_for_sleep=dropbox, slack
 ```
 
+- **ignore_processes_for_kill**: skipped when pausing high-CPU processes.
+- **ignore_processes_for_sleep**: skipped when pausing user daemons.
+
+> **Note:** `dry_run` is set to `true` in `src/process_monitor.c`, so as shipped this step only prints which processes it *would* pause. Set it to `false` and rebuild to actually pause them.
+
+---
+
+## Logging
+
+`battery_monitor` and `battery_daemon.sh` write to `/tmp/battery_monitor.log`. The wrapper's own startup messages also go to the journal:
+
+```bash
+journalctl --user -u battery_monitor.service
+```
+
+## Known Limitations
+
+- While a dialog is open the monitor loop waits for it to be closed (or for charging to start).
+- Writing the backlight needs write access to `/sys/class/backlight/*/brightness`; without it Battery Saving Mode logs an error.
+- `battery_daemon.sh` waits for `dwm` specifically; on another window manager it will wait forever.
+
 ---
 
 ## Uninstallation
-
-To remove the application and its associated files:
 
 1. **Stop and Disable the Systemd Service**
 
@@ -183,17 +207,8 @@ To remove the application and its associated files:
 
 ## Contributing
 
-Contributions are welcome! If you have ideas for new features, improvements, or bug fixes, feel free to fork the repository and submit a pull request. Let's make this application even better together.
+Ideas, improvements and bug fixes are welcome: fork the repository and open a pull request.
 
----
+## License
 
-**Additional Notes**:
-
-- **Battery Monitoring**: The application dynamically finds the battery device path, supporting systems with different battery naming conventions (e.g., `BAT0`, `BAT1`).
-
-- **Process Suspension**: The application can suspend non-critical background processes to conserve battery life when in battery-saving mode. Critical system processes are automatically excluded.
-
-- **Customization**: Users can tailor the application's behavior extensively through the configuration file.
-
----
-
+MIT. See [LICENSE](LICENSE).
